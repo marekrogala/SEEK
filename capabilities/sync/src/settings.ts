@@ -27,10 +27,23 @@ export interface SyncConfig {
 
 export type AutoPullMode = 'pull' | 'notify' | 'off';
 
+/**
+ * How the researcher consents to a publish, set per machine and never by the project:
+ * `ask` confirms each one, `onSync` takes the researcher starting a sync as the consent, and
+ * `auto` also publishes after every reported stage. A publish an agent asks for is confirmed in every mode.
+ */
+export type PublishMode = 'ask' | 'onSync' | 'auto';
+export const PUBLISH_MODES: readonly PublishMode[] = ['ask', 'onSync', 'auto'];
+/** Anything but a known mode is `ask`: a mistyped setting never removes the confirmation. */
+export function publishMode(value: unknown): PublishMode {
+  return PUBLISH_MODES.includes(value as PublishMode) ? value as PublishMode : 'ask';
+}
+
 /** The Sync group of the Settings view. */
 export interface SyncSettings {
   autoPull: AutoPullMode;
   autoPullIntervalMinutes: number;
+  publish: PublishMode;
   remote: string;
   branch?: string;
   overleafRemote?: string;
@@ -47,6 +60,7 @@ export interface SyncSettings {
 export interface SyncSettingsPatch {
   autoPull?: AutoPullMode;
   autoPullIntervalMinutes?: number;
+  publish?: PublishMode;
   remote?: string;
   branch?: string | null;
   overleafRemote?: string | null;
@@ -74,6 +88,7 @@ export function validateSyncPatch(sync: SyncSettingsPatch | undefined): Settings
   const [min, max] = AUTO_PULL_INTERVAL_MINUTES;
   const interval = sync.autoPullIntervalMinutes;
   if (sync.autoPull !== undefined && !['pull', 'notify', 'off'].includes(sync.autoPull)) errors['sync.autoPull'] = 'Choose one of: pull, notify, off.';
+  if (sync.publish !== undefined && !PUBLISH_MODES.includes(sync.publish)) errors['sync.publish'] = `Choose one of: ${PUBLISH_MODES.join(', ')}.`;
   if (interval !== undefined && (typeof interval !== 'number' || !Number.isInteger(interval) || interval < min || interval > max)) errors['sync.autoPullIntervalMinutes'] = `Enter a whole number from ${min} to ${max}.`;
   if (sync.strategy !== undefined && !['rebase', 'merge'].includes(sync.strategy)) errors['sync.strategy'] = 'Choose one of: rebase, merge.';
   if (sync.signCommits !== undefined && typeof sync.signCommits !== 'boolean') errors['sync.signCommits'] = 'Expected on or off.';

@@ -166,6 +166,8 @@ function vsCodeSettings(): HostSettings {
       const target = config.inspect(rest)?.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
       await config.update(rest, value, target);
     },
+    own: <T>(key: string) => { const [section, rest] = split(key); return vscode.workspace.getConfiguration(section).inspect<T>(rest)?.globalValue; },
+    updateOwn: async (key, value) => { const [section, rest] = split(key); await vscode.workspace.getConfiguration(section).update(rest, value, vscode.ConfigurationTarget.Global); },
     onDidChange: (listener) => vscode.workspace.onDidChangeConfiguration((event) => listener((section) => event.affectsConfiguration(section))),
   };
 }

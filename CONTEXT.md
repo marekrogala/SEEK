@@ -109,6 +109,18 @@ No role may accept a result, issue a check credential, set the researcher's unde
 | **Driver** | The `research-loop` skill that an agent chat runs to step through the loop. | |
 | **Route** | In the proof workflow: one way to prove a result from a few lemmas by a short reduction. Several routes may run in parallel. | The math domain's word for the kernel's "approach". |
 
+### Sharing
+
+| Term | Meaning | Avoid / note |
+| --- | --- | --- |
+| **Sync** | Bringing a researcher's clone and the collaborators' shared copy to the same state. Covers both directions. | Not a synonym for publish or pull; say which one. |
+| **Pull** | Bringing collaborators' changes into this clone and re-checking the research afterwards. | |
+| **Prepare** | The checks that decide whether this clone's research is fit to share. Publish only shares a prepared state. | |
+| **Publish** | Sharing this clone's research with collaborators. It first brings in their changes, never overwrites their work, and stops on a conflict for the researchers to decide. | "Push" is the git step inside publish, not the domain word. |
+| **Publish confirmation** | The researcher's consent to one publish. An agent can never give it. | In code: `confirm`, "the human gate". |
+| **Publish mode** | The researcher's own, per-machine choice of how consent is given: `ask` (confirm each publish), `onSync` (the researcher starting a sync is the consent), or `auto` (standing consent; see automatic publish). | Never shared with the project: one researcher cannot switch it on for another. |
+| **Automatic publish** | Under publish mode `auto`: the researcher's own software publishes after every reported stage, before the next stage starts. The agent still does not publish. | Counterpart of automatic pull. |
+
 ## How the research loop works
 
 The loop is driven from an agent chat. It never runs without one. The product (extension or plugin) holds the state, validates files, shows questions, and records approvals.

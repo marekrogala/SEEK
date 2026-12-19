@@ -44,6 +44,7 @@ export const SETTING_DEFAULTS: Readonly<Record<string, unknown>> = {
   'researchAssistant.loop.useDefaultAgentOnStart': false,
   'researchAssistant.sync.autoPull': 'pull',
   'researchAssistant.sync.autoPullIntervalMinutes': 5,
+  'researchAssistant.sync.publish': 'ask',
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));

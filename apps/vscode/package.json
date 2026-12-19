@@ -236,6 +236,22 @@
           "default": 5,
           "minimum": 0,
           "description": "Minutes between automatic remote checks; 0 checks only on startup and when the window regains focus."
+        },
+        "researchAssistant.sync.publish": {
+          "type": "string",
+          "scope": "application",
+          "enum": [
+            "ask",
+            "onSync",
+            "auto"
+          ],
+          "enumDescriptions": [
+            "Confirm every publish in a dialog.",
+            "Publish without a dialog when you start a sync yourself (the Sync button or a Git command).",
+            "As onSync, and also publish after every step the research loop reports, before the next step starts."
+          ],
+          "default": "ask",
+          "description": "How you consent to publishing research to your collaborators. Read from your user settings only, never from the project's. A publish an agent asks for is confirmed in a dialog in every mode."
         }
       }
     }

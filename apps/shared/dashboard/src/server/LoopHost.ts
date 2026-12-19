@@ -19,7 +19,7 @@ import { DEFAULT_LOOP_SETTINGS, normalizeLoopSettings } from '@seek/kernel/proto
 import { readLoopSettings, serializeLoopSettings, writeLoopSettings } from '@seek/kernel/store/LoopSettingsStore';
 import { LoopGit } from '@seek/kernel/host/LoopGit';
 import { PrepareResult, PublishResult, PullResult, ResearchSync, autoPullDecision, syncNowAction } from '@seek/sync/ResearchSync';
-import { AutoPullMode } from '@seek/sync/settings';
+import { AutoPullMode, PublishMode, publishMode } from '@seek/sync/settings';
 import { loadSyncConfig } from '@seek/sync/config';
 import { defaultLatexCommand, manuscriptFiles } from '@seek/manuscript/config';
 import { loadManuscriptConfig, loadManuscriptProjectPaths } from '@seek/manuscript/projectFiles';
@@ -117,6 +117,8 @@ export class LoopHost implements Disposable {
   private reportedFetchError: string | undefined;
   /** Remote commits not pulled automatically; shown in the dashboard's Needs you list. */
   private pendingUpstream: { ref: string; behind: number; reason: string } | undefined;
+  /** An automatic publish that did not go through; shown in the dashboard's Needs you list until a publish succeeds. */
+  private pendingPublish: { message: string; details: string[] } | undefined;
   private healthTimer: ReturnType<typeof setInterval> | undefined;
   private lastHealthKey: string | undefined;
   /** Signature of the last situation announced by a popup, so each one is announced once. */
@@ -438,7 +440,9 @@ export class LoopHost implements Disposable {
       return this.withCore(async (core) => ({ ok: true, idea_id: await core.saveIdea(String(args.title ?? ''), String(args.body ?? ''), Array.isArray(args.related_assets) ? args.related_assets.map(String) : [], args.origin === 'researcher' ? 'researcher' : 'agent', tags, toIdeaKind(args.kind, tags)) }));
     }
     if (name === 'loop_status') return this.withCore(async (core) => ({ ok: true, state: core.statusSummary({ recentParked: 3 }), brief: core.briefStatus() }));
+    // An agent's own `sync publish` ends here: confirmed by the researcher in every publish mode.
     if (name === 'confirm_publish') return { confirmed: await this.confirmPublish(String(args.detail ?? '')) };
+    if (name === 'publish_after_report') return { ...await this.publishAfterReport() };
     return { answered: false, reason: `unknown tool ${name}` };
   }
 
@@ -652,6 +656,14 @@ export class LoopHost implements Disposable {
         blocks: [], sections: [], buttons: [{ label: 'Pull now', action: { action: 'syncPull' }, kind: 'primary' }],
       });
     }
+    if (this.pendingPublish) {
+      const { message, details } = this.pendingPublish;
+      payload.attention.push({
+        key: `publish:${message}`, priority: 2, category: 'upstream', title: 'Your work was not shared automatically',
+        reason: [message, ...details].join(' '), why: 'Automatic publish is on, and the last one did not go through.', ifIgnored: 'Collaborators keep working on an older version; the next step tries again.',
+        blocks: [], sections: [], buttons: [{ label: 'Sync now', action: { action: 'syncNow' }, kind: 'primary' }],
+      });
+    }
     return payload;
   }
 
@@ -718,6 +730,7 @@ export class LoopHost implements Disposable {
         return;
       }
       case 'syncPull': await this.syncPullCommand(); return;
+      case 'syncNow': await this.syncNowCommand(); return;
       case 'confirmRecheck': await this.withCore((core) => core.confirmRecheck(request.id)); return;
     }
   }
@@ -974,6 +987,11 @@ export class LoopHost implements Disposable {
 
   // ---------- git sync ----------
 
+  /** The researcher's own choice of how a publish is consented to; the project's files cannot set it. */
+  private publishMode(): PublishMode {
+    return publishMode(this.host.settings.own('researchAssistant.sync.publish'));
+  }
+
   /** The human gate on sharing research: a modal only the researcher can answer. */
   private async confirmPublish(detail: string): Promise<boolean> {
     const choice = await this.host.showMessage('warning', 'Publish research changes to your collaborators?', { modal: true, detail }, 'Publish');
@@ -1088,19 +1106,69 @@ export class LoopHost implements Disposable {
     } else void this.host.showMessage('warning', 'Research is not ready to share; see the FAIL items in Output.');
   }
 
+  /** A publish the researcher started: confirmed in a dialog under `ask`, else the starting of it is the consent. */
   async syncPublishCommand(): Promise<PublishResult> {
     try {
-      const result = await this.withSync((sync) => sync.publish(async (preview) => this.confirmPublish([
+      const result = await this.withSync((sync) => sync.publish(async (preview) => this.publishMode() !== 'ask' || this.confirmPublish([
         `To: ${preview.targets.join(' and ')}`,
         preview.files.length ? `Commit ${preview.files.length} file(s):\n${preview.files.slice(0, 25).map((entry) => `${entry.code.trim() || '?'} ${entry.path}`).join('\n')}` : '',
         preview.ahead ? `Plus ${preview.ahead} local commit(s).` : '',
         `Message:\n${preview.message}`,
       ].filter(Boolean).join('\n\n'))));
       this.report(`publish: ${result.status}`, [...result.summary, ...result.warnings.map((line) => `WARNING ${line}`)]);
-      if (result.status === 'published') void this.host.showMessage('info', result.summary[result.summary.length - 1] ?? 'Published.');
+      if (result.status === 'published') { this.pendingPublish = undefined; void this.host.showMessage('info', result.summary[result.summary.length - 1] ?? 'Published.'); }
       else if (result.status !== 'blocked' || result.warnings.length) { this.output.show(true); void this.host.showMessage('warning', `Research publish: ${result.summary[result.summary.length - 1] ?? result.status}`); }
       return result;
     } finally { this.synced.fire(); }
+  }
+
+  // ---------- automatic publish ----------
+
+  /**
+   * Publish mode `auto`: share what the stage just reported, before the next stage starts (the
+   * loop command that reported waits for this). Runs here, in the researcher's own software, so the
+   * agent still publishes nothing. A conflict leaves the loop paused, as in any publish; failed
+   * checks or an unreachable remote skip this publish and the next reported stage tries again.
+   */
+  private async publishAfterReport(): Promise<{ status: 'off' | 'busy' | 'nothing' | 'skipped' | PublishResult['status']; message?: string }> {
+    if (this.publishMode() !== 'auto' || !this.core) return { status: 'off' };
+    if (this.syncNowRunning || this.autoSyncRunning) return { status: 'busy' };
+    this.syncNowRunning = true;
+    this.synced.fire();
+    const skip = (message: string, details: string[] = []) => {
+      this.report(`auto-publish skipped: ${message}`, details);
+      this.pendingPublish = { message, details };
+      return { status: 'skipped' as const, message };
+    };
+    try {
+      if (!(await this.isGitRepository())) return { status: 'off' };
+      // The status fetched the remote; prepare need not fetch again.
+      const decision = syncNowAction(await this.withSync((sync) => sync.status()));
+      if (decision.action === 'blocked') return skip(decision.reason);
+      if (decision.action !== 'share') return { status: 'nothing' };
+      const prepared = await this.withSync((sync) => sync.prepare({ handoff: false, fetch: false }));
+      if (!prepared.ok) return skip('These checks failed:', prepared.checks.filter((check) => !check.ok).map((check) => `${check.name}${check.details.length ? `: ${check.details.join(' ')}` : ''}`));
+      const result = await this.withSync((sync) => sync.publish(async () => true));
+      const message = result.summary[result.summary.length - 1] ?? result.status;
+      this.report(`auto-publish: ${result.status}`, [...result.summary, ...result.warnings.map((line) => `WARNING ${line}`)]);
+      if (result.status === 'conflict' || result.status === 'blocked') {
+        this.pendingPublish = { message, details: result.warnings };
+        if (!this.autonomousRunActive()) void this.host.showMessage('warning', `Research publish: ${message}`, 'Show details').then((choice) => { if (choice) this.output.show(true); });
+      } else this.pendingPublish = result.warnings.length ? { message: 'Published, with warnings:', details: result.warnings } : undefined;
+      return { status: result.status, message };
+    } catch (error: unknown) {
+      // An unreachable remote or missing credentials: logged, and the loop goes on.
+      const message = (error instanceof Error ? error.message : String(error)).split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 4).join(' ');
+      this.output.appendLine(`[sync] auto-publish failed: ${message}`);
+      // Publish pauses the loop before it brings collaborators' commits in; if it failed there, the loop is still paused.
+      if (this.core.current?.status !== 'paused') return { status: 'skipped', message };
+      this.pendingPublish = { message, details: [] };
+      return { status: 'blocked', message };
+    } finally {
+      this.syncNowRunning = false;
+      this.synced.fire();
+      this.stateChanged.fire();
+    }
   }
 
   // ---------- one-click sync (dashboard) ----------

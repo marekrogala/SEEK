@@ -4,7 +4,7 @@ import { LoopHost } from './LoopHost';
 import { AGENT_PROVIDERS } from '@seek/kernel/executors/AgentProviders';
 import { defaultContextBudgets } from '@seek/kernel/controller/stages';
 import { defaultLatexCommand, normalizeManuscriptConfig } from '@seek/manuscript/config';
-import { AutoPullMode, SyncConfig, validateSyncPatch } from '@seek/sync/settings';
+import { AutoPullMode, SyncConfig, publishMode, validateSyncPatch } from '@seek/sync/settings';
 import { normalizeSyncConfig } from '@seek/sync/config';
 import { applyLoopPatch, validateSettingsPatch } from '@seek/kernel/protocol/loopSettings';
 import { ProviderSetting, SettingsErrors } from '@seek/kernel/protocol/settings';
@@ -35,6 +35,7 @@ export class SettingsService {
       sync: {
         autoPull: vs.get<AutoPullMode>('researchAssistant.sync.autoPull', 'pull'),
         autoPullIntervalMinutes: vs.get<number>('researchAssistant.sync.autoPullIntervalMinutes', 5),
+        publish: publishMode(vs.own('researchAssistant.sync.publish')),
         remote: sync.remote, branch: sync.branch, overleafRemote: sync.overleafRemote, overleafBranch: sync.overleafBranch,
         strategy: sync.strategy, signCommits: sync.signCommits, identity: sync.identity, latexCommand: sync.latexCommand,
         defaults: { latexCommand: defaultLatexCommand(normalizeManuscriptConfig(project)), identity: await this.loopHost.gitIdentity() },
@@ -82,6 +83,8 @@ export class SettingsService {
       if (value === undefined) continue;
       await this.host.settings.update(`researchAssistant.${key}`, value);
     }
+    // The researcher's consent to publishing without a confirmation: this machine's settings only.
+    if (patch.sync?.publish !== undefined) await this.host.settings.updateOwn('researchAssistant.sync.publish', patch.sync.publish);
     return {};
   }
 }

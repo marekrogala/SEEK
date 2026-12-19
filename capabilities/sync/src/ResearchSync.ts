@@ -274,7 +274,7 @@ export class ResearchSync {
 
   // ---------- prepare ----------
 
-  async prepare(options: { latex?: boolean; fetch?: boolean; note?: string } = {}): Promise<PrepareResult> {
+  async prepare(options: { latex?: boolean; fetch?: boolean; note?: string; handoff?: boolean } = {}): Promise<PrepareResult> {
     const record = await this.record();
     const checks: CheckResult[] = [];
     const add = (name: string, details: string[], warning = false) => checks.push({ name, ok: warning || !details.length, warning: warning && details.length > 0, details });
@@ -312,7 +312,8 @@ export class ResearchSync {
     }
     const ok = checks.every((check) => check.ok);
     if (!ok) { await this.saveRecord({ ...record, prepared: undefined }); return { ok, checks, summary }; }
-    const handoff = await this.core.writeHandoff(options.note);
+    // An automatic publish shares the state without handing the work over.
+    const handoff = options.handoff === false ? undefined : await this.core.writeHandoff(options.note);
     await this.saveRecord({ ...record, prepared: { head: (await this.git.head()) ?? '', fingerprint: await this.fingerprint(), at: new Date().toISOString(), handoff, summary } });
     return { ok, checks, summary, handoff };
   }

@@ -75,6 +75,12 @@ export interface HostSettings {
   explicit<T>(key: string): T | undefined;
   /** Save a personal setting where the product keeps it (VS Code: the project's when the project sets it, else the user's). */
   update(key: string, value: unknown): Promise<void>;
+  /**
+   * A setting only the researcher's own settings on this machine may hold: what the project's
+   * files say is ignored, so it cannot arrive with a pull or be written with the research.
+   */
+  own<T>(key: string): T | undefined;
+  updateOwn(key: string, value: unknown): Promise<void>;
   /** Fires with a test for which settings changed. */
   onDidChange: Event<(section: string) => boolean>;
 }

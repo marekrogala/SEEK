@@ -91,6 +91,7 @@ The research loop's own policy (involvement, thoroughness, search, parallel rout
 | `researchAssistant.loop.iterationCap` | `10` | Automatic continuations per chat session before the loop pauses |
 | `researchAssistant.sync.autoPull` | `pull` | Check the remote for collaborators' commits: pull, only notify, or off |
 | `researchAssistant.sync.autoPullIntervalMinutes` | `5` | Minutes between remote checks; 0 checks only on startup and on focus |
+| `researchAssistant.sync.publish` | `ask` | How you consent to publishing: `ask` each time, `onSync` (no dialog when you sync yourself), or `auto` (also after every loop step). User settings only |
 
 ## Data and privacy
 

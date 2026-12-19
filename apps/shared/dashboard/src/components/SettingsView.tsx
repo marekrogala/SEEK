@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AUTO_APPROVE_RULES, LOOP_NUMBER_KEYS } from '@seek/kernel/protocol/settings';
 import type { AutoApproveRule, LoopNumberKey, ProviderSetting, RigorKey, RigorPolicy, SettingsErrors } from '@seek/kernel/protocol/settings';
-import { type AutoPullMode, validateSyncPatch } from '@seek/sync/settings';
+import { type AutoPullMode, type PublishMode, validateSyncPatch } from '@seek/sync/settings';
 import type { DashboardSettings, DashboardSettingsPatch } from '../messages';
 import { AWAY_KEYS, CHECK_KEYS, Involvement, LOOP_FIELD_GROUPS, LOOP_NUMBER_FIELDS, LoopFieldGroup, RIGOR_FIELDS, RIGOR_PRESETS, involvement, rigorPreset, validateSettingsPatch, withInvolvement } from '@seek/kernel/protocol/loopSettings';
 import { PARALLEL_KEYS } from '@seek/kernel/protocol/loopSettings';
@@ -59,7 +59,7 @@ function loopDraft(s: DashboardSettings) {
 function syncDraft(s: DashboardSettings) {
   const sync = s.sync;
   return {
-    autoPull: sync.autoPull, autoPullIntervalMinutes: num(sync.autoPullIntervalMinutes), remote: sync.remote, branch: sync.branch ?? '', overleafRemote: sync.overleafRemote ?? '',
+    autoPull: sync.autoPull, autoPullIntervalMinutes: num(sync.autoPullIntervalMinutes), publish: sync.publish, remote: sync.remote, branch: sync.branch ?? '', overleafRemote: sync.overleafRemote ?? '',
     overleafBranch: sync.overleafBranch, strategy: sync.strategy, signCommits: sync.signCommits, identity: sync.identity ?? '', latexCommand: sync.latexCommand ?? '',
   };
 }
@@ -271,6 +271,10 @@ export function SettingsView({ settings, result, onSave, onNavigate, showTechnic
             </div>
             <FieldError text={error('sync', 'sync.autoPullIntervalMinutes')} />
           </Field>
+          <Field label="Publish to collaborators" hint={PUBLISH_HINTS[sync.publish]}>
+            <Segmented value={sync.publish} options={[['ask', 'Ask each time'], ['onSync', 'When I sync'], ['auto', 'After every step']]} onChange={(value) => update('sync', { publish: value as PublishMode })} />
+            <FieldError text={error('sync', 'sync.publish')} />
+          </Field>
           {segmentSave('sync')}
           <Divider label="Shared with collaborators (.research-assistant.json)" />
           <Row>
@@ -471,6 +475,13 @@ function Cards<T extends string>({ value, options, label, onChange }: { value: T
     </div>
   );
 }
+
+/** What each publish mode means for the researcher; the setting is this machine's and never the project's. */
+const PUBLISH_HINTS: Record<PublishMode, string> = {
+  ask: 'A dialog asks before anything is shared. This machine only.',
+  onSync: 'Sync shares your work at once, without a dialog. Nothing is shared on its own. This machine only.',
+  auto: 'As "When I sync", and the research loop also shares its work after every step, bringing in collaborators\' changes first. A conflict pauses the loop for you. This machine only.',
+};
 
 function Segmented({ value, options, onChange }: { value: string; options: Array<[string, string]>; onChange: (value: string) => void }) {
   return (

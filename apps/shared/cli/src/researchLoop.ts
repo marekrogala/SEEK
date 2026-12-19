@@ -201,8 +201,8 @@ function confirmOnTty(text: string, word = 'publish', elsewhere = 'run sync publ
 /** Told to every chat on the project, so the results it names in chat open in the dashboard when clicked (see dashboardLinkPath). */
 const LINK_HINT = `When you name a result, definition, plan, or idea in chat, write its title as a dashboard link, which opens its page in the ${PRODUCT_NAME} dashboard: [Title](${dashboardLinkPath('<id>')}), with exactly this relative path (not an absolute one, not vscode://). For a remark, copy the link add_remark or remark add|list returns (it opens the page of the result the remark is on). Link the research file itself only when the researcher wants the raw file.`;
 
-/** Ask the researcher in VS Code through the extension bridge; undefined when the extension is not running. */
-async function confirmInExtension(root: string, text: string): Promise<boolean | undefined> {
+/** Call the product (the extension or plugin) through its bridge; undefined when it is not running or does not answer in time. */
+async function callProduct(root: string, name: string, args: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown> | undefined> {
   let bridge: { port: number; token: string; pid?: number } | undefined;
   try { bridge = JSON.parse(fs.readFileSync(path.join(root, BRIDGE_PATH), 'utf8')); } catch { return undefined; }
   if (!bridge?.port || !bridge.token) return undefined;
@@ -210,12 +210,37 @@ async function confirmInExtension(root: string, text: string): Promise<boolean |
   try {
     const response = await fetch(`http://127.0.0.1:${bridge.port}/tool`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${bridge.token}` },
-      body: JSON.stringify({ name: 'confirm_publish', arguments: { detail: text } }), signal: AbortSignal.timeout(15 * 60 * 1000),
+      body: JSON.stringify({ name, arguments: args }), signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) return undefined;
-    const body = await response.json() as { confirmed?: boolean };
-    return typeof body.confirmed === 'boolean' ? body.confirmed : undefined;
+    const body: unknown = await response.json();
+    return body && typeof body === 'object' ? body as Record<string, unknown> : undefined;
   } catch { return undefined; }
+}
+
+/** Ask the researcher in VS Code through the extension bridge; undefined when the extension is not running. */
+async function confirmInExtension(root: string, text: string): Promise<boolean | undefined> {
+  const body = await callProduct(root, 'confirm_publish', { detail: text }, 15 * 60 * 1000);
+  return typeof body?.confirmed === 'boolean' ? body.confirmed : undefined;
+}
+
+/** Longest the loop waits for the product to publish after a report; past it the next stage starts unpublished. */
+const AUTOMATIC_PUBLISH_WAIT_MS = 5 * 60 * 1000;
+
+/**
+ * After a reported stage, let the product publish when the researcher set it to (publish mode
+ * `auto`), and wait for it so the next stage starts from the shared state. The product decides and
+ * does the publishing; this command only asks, and must not hold the state lock while it waits.
+ */
+async function publishAfterReport(root: string): Promise<string | undefined> {
+  const result = await callProduct(root, 'publish_after_report', {}, AUTOMATIC_PUBLISH_WAIT_MS);
+  const message = typeof result?.message === 'string' ? result.message : '';
+  switch (result?.status) {
+    case 'published': return `Shared with collaborators automatically: ${message}`;
+    case 'conflict': case 'blocked': return `Automatic publish stopped: ${message} The loop is paused for the researcher; stop working and tell them.`;
+    case 'skipped': return `Not shared automatically (${message}); the researcher is told, and the next report tries again. Go on.`;
+    default: return undefined;
+  }
 }
 
 async function runSync(sub: string | undefined, args: Args, root: string, core: Controller, git: LoopGit, out: (value: unknown) => void, json: boolean): Promise<void> {
@@ -786,6 +811,8 @@ async function main(): Promise<void> {
   // The agent drives the loop through these commands: each is a sign of life (status is also what a researcher runs in a terminal).
   const alive = () => (command !== 'status' && command !== 'teach' && command !== 'check' && command !== 'usage' && core.current?.status === 'running' && !stale ? noteAgentActivity(new NodeLoopFiles(root), { kind: 'active', sessionId: session }) : Promise.resolve());
   await alive();
+  /** Work a command leaves for after the state lock is released; it returns a line to tell the agent. */
+  let afterUnlock: (() => Promise<string | undefined>) | undefined;
   const run = async (): Promise<void> => {
   switch (command) {
     case 'status': {
@@ -889,6 +916,7 @@ async function main(): Promise<void> {
       if (outcome !== 'question' && !report.summary.trim()) throw new Error('--summary is required');
       const result = await core.report(report);
       await core.touch(session);
+      afterUnlock = () => publishAfterReport(root);
       const reminder = vocabularyReminder(report.summary);
       out(json ? { ...result, ...core.statusSummary(), ...(reminder ? { reminder } : {}) } : [`${result.message}\nStage: ${result.stage}`, reminder].filter(Boolean).join('\n'));
       return;
@@ -1204,6 +1232,8 @@ async function main(): Promise<void> {
   // Commands that only read the loop state, or wait on the researcher at a terminal, do not hold the state lock.
   if (UNLOCKED_COMMANDS.has(command)) return run();
   await core.transaction(`research-loop ${command}`, run);
+  const note = await afterUnlock?.();
+  if (note) process.stderr.write(`${note}\n`);
 }
 
 /** Read-only commands (and teach, which writes no loop state and may wait for the researcher's answer at a terminal). */

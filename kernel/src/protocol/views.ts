@@ -99,6 +99,7 @@ export type GraphAction =
   /** Loop controls the researcher may use from the dashboard. */
   | { action: 'loop'; op: 'start' | 'resume' | 'extend' | 'openChat' | 'renew'; goal?: string; hours?: number }
   | { action: 'syncPull' }
+  | { action: 'syncNow' }
   /** The researcher read a result marked for re-check again, and it still holds. */
   | { action: 'confirmRecheck'; id: string }
   /** The researcher's own mark of how well they know a verified result; `none` forgets it. */

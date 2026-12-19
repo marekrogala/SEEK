@@ -73,6 +73,8 @@ export function fileSettings(options: { root: string; dataDir: string; overrides
     },
     // As in VS Code: the machine's, unless the project sets it.
     update: (key, value) => write(key, value, inspect(key).workspaceValue !== undefined ? 'project' : 'machine'),
+    own: <T>(key: string) => inspect<T>(key).globalValue,
+    updateOwn: (key, value) => write(key, value, 'machine'),
     onDidChange: changed.event,
     inspect,
     write,
